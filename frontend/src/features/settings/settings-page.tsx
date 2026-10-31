@@ -12,7 +12,6 @@ import { Field } from "../../ui/input/field.tsx";
 import { Input } from "../../ui/input/input.tsx";
 import { I18n } from "../i18n/i18n.tsx";
 import { WeightSection } from "../weight/weight-section.tsx";
-import { GoalSettings } from "./goal-settings.tsx";
 
 const schema = v.object({
   locale: v.pipe(v.string(), v.trim(), v.nonEmpty("Enter a locale")),
@@ -24,10 +23,7 @@ const timezones = Intl.supportedValuesOf?.("timeZone") ?? [];
 export default function SettingsPage(props: { user: User }) {
   const [, navigate] = useLocation();
   const mutation = useSaveSettingsMutation();
-  const [profileSaveStatus, setProfileSaveStatus] =
-    useState<SaveStatus>("idle");
-  const [goalSaveStatus, setGoalSaveStatus] = useState<SaveStatus>("idle");
-  const saveStatus = combinedSaveStatus(profileSaveStatus, goalSaveStatus);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const needsSetup = !props.user.locale || !props.user.timezone;
   const form = useForm({
     schema,
@@ -42,14 +38,13 @@ export default function SettingsPage(props: { user: User }) {
   const autosave = useAutosave({
     form,
     save: (settings) => mutation.mutateAsync(settings),
-    onStatusChange: setProfileSaveStatus,
+    onStatusChange: setSaveStatus,
   });
 
   useEffect(() => {
     if (saveStatus !== "saved") return;
     const timeout = setTimeout(() => {
-      setProfileSaveStatus((status) => (status === "saved" ? "idle" : status));
-      setGoalSaveStatus((status) => (status === "saved" ? "idle" : status));
+      setSaveStatus((status) => (status === "saved" ? "idle" : status));
     }, 2_000);
     return () => clearTimeout(timeout);
   }, [saveStatus]);
@@ -82,11 +77,6 @@ export default function SettingsPage(props: { user: User }) {
               <WeightSection />
             </I18n>
           )}
-          {!needsSetup && (
-            <I18n locale={props.user.locale!} timeZone={props.user.timezone!}>
-              <GoalSettings onSaveStatusChange={setGoalSaveStatus} />
-            </I18n>
-          )}
           <section
             aria-labelledby="settings-heading"
             className={needsSetup ? undefined : "mt-12"}
@@ -117,13 +107,13 @@ export default function SettingsPage(props: { user: User }) {
                   return;
                 }
                 if (mutation.isPending) return;
-                setProfileSaveStatus("saving");
+                setSaveStatus("saving");
                 try {
                   await mutation.mutateAsync(settings);
-                  setProfileSaveStatus("saved");
+                  setSaveStatus("saved");
                   navigate("/");
                 } catch {
-                  setProfileSaveStatus("error");
+                  setSaveStatus("error");
                 }
               }}
             >
@@ -185,13 +175,6 @@ export default function SettingsPage(props: { user: User }) {
       </div>
     </main>
   );
-}
-
-function combinedSaveStatus(...statuses: SaveStatus[]): SaveStatus {
-  if (statuses.includes("saving")) return "saving";
-  if (statuses.includes("error")) return "error";
-  if (statuses.includes("saved")) return "saved";
-  return "idle";
 }
 
 function SaveIndicator(props: { status: SaveStatus }) {
