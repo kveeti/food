@@ -1,0 +1,42 @@
+.popup,
+.dialog {
+  transform-origin: var(--transform-origin, center);
+  transition:
+    scale 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.popup[data-starting-style],
+.popup[data-ending-style],
+.dialog[data-starting-style],
+.dialog[data-ending-style] {
+  scale: 0.97;
+  opacity: 0;
+}
+
+.popup[data-ending-style] {
+  transition-duration: 120ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 1, 1);
+}
+
+.dialog {
+  transition-duration: 180ms;
+}
+
+.backdrop {
+  transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.backdrop[data-starting-style],
+.backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popup,
+  .popup[data-ending-style],
+  .dialog,
+  .backdrop {
+    transition-duration: 1ms;
+  }
+}

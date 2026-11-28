@@ -94,7 +94,9 @@ test("uses saved locale and timezone for dates, food, and water", async ({
   );
   await page.getByLabel("Locale").fill("en-US");
   expect((await localeSaved).ok()).toBe(true);
-  await expect(page.getByRole("status")).toContainText("Saved");
+  await expect(
+    page.getByRole("status", { name: "Settings save status" }),
+  ).toContainText("Saved");
   await page
     .getByRole("link", { name: "Today" })
     .dispatchEvent("pointerdown", { button: 0, isPrimary: true });
@@ -125,7 +127,9 @@ test("uses saved locale and timezone for dates, food, and water", async ({
   );
   await page.getByLabel("Timezone").fill("Pacific/Honolulu");
   expect((await timezoneSaved).ok()).toBe(true);
-  await expect(page.getByRole("status")).toContainText("Saved");
+  await expect(
+    page.getByRole("status", { name: "Settings save status" }),
+  ).toContainText("Saved");
   await page
     .getByRole("link", { name: "Today" })
     .dispatchEvent("pointerdown", { button: 0, isPrimary: true });

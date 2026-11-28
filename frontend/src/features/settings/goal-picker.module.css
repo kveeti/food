@@ -1,0 +1,19 @@
+.list {
+  --item-height: 2.25rem;
+  --list-space: min(18rem, calc(var(--available-height) - 2.75rem));
+
+  max-height: calc(
+    round(
+        down,
+        calc(var(--list-space) - 0.25rem - var(--item-height) / 2),
+        var(--item-height)
+      ) +
+      0.25rem + var(--item-height) / 2
+  );
+}
+
+@media (min-width: 40rem) {
+  .list {
+    --item-height: 2rem;
+  }
+}

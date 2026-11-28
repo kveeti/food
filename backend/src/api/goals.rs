@@ -5,14 +5,22 @@ use serde::{Deserialize, Serialize};
 use topcoat::{
     Result,
     context::{Cx, app_context},
-    router::{RouterBuilder, content::Json, error::bad_request, query_params, route},
+    router::{
+        RouterBuilder,
+        content::Json,
+        error::{bad_request, not_found},
+        path_param, query_params, route,
+    },
 };
 
 use crate::{
     auth,
     data::{
         Data,
-        goals::{NewGoalProfile, NewNutrientGoal, NutrientDefinition, NutrientTotal},
+        goals::{
+            GoalPeriod, GoalPeriodWriteResult, NewGoalProfile, NewNutrientGoal, NutrientDefinition,
+            NutrientTotal,
+        },
     },
 };
 
@@ -88,8 +96,55 @@ struct SaveNutrientInput {
     value: f64,
 }
 
+#[topcoat::router::query_params(error = bad_request)]
+struct PeriodsQuery {
+    from: String,
+}
+
+#[topcoat::router::query_params(error = bad_request)]
+struct HistoryQuery {
+    before: String,
+    limit: Option<u32>,
+}
+
+#[derive(Serialize)]
+struct PeriodsResponse {
+    periods: Vec<GoalPeriod>,
+    previous: Option<GoalPeriod>,
+    nutrients: Vec<Nutrient>,
+}
+
+#[derive(Serialize)]
+struct HistoryRow {
+    period: GoalPeriod,
+    until: Option<NaiveDate>,
+}
+
+#[derive(Serialize)]
+struct HistoryResponse {
+    rows: Vec<HistoryRow>,
+    next: Option<NaiveDate>,
+}
+
+#[derive(Deserialize)]
+struct SavePeriodInput {
+    #[serde(flatten)]
+    goals: SaveGoalsInput,
+    previous_starts_on: Option<String>,
+    until: Option<String>,
+    #[serde(default)]
+    replace_starts: Vec<String>,
+}
+
+path_param!(period_start: NaiveDate, error = bad_request);
+
 pub fn register(builder: RouterBuilder) -> RouterBuilder {
-    builder.route(get).route(save)
+    builder
+        .route(get)
+        .route(list_periods)
+        .route(history)
+        .route(save_period)
+        .route(delete_period)
 }
 
 #[route(GET "/api/goals")]
@@ -149,11 +204,129 @@ async fn get(cx: &Cx) -> Result<Json<Goals>> {
     Ok(Json(response(definitions, profile, totals)))
 }
 
-#[route(PUT "/api/goals")]
-#[tracing::instrument(name = "api::goals::save", level = "debug", skip_all)]
-async fn save(cx: &Cx, Json(input): Json<SaveGoalsInput>) -> Result<()> {
+#[route(GET "/api/goal-periods")]
+#[tracing::instrument(name = "api::goals::periods", level = "debug", skip_all)]
+async fn list_periods(cx: &Cx) -> Result<Json<PeriodsResponse>> {
     let user = auth::require_user(cx).await?;
-    let starts_on = date(&input.starts_on)?;
+    let query = query_params::<PeriodsQuery>(cx)?;
+    let from = date(&query.from)?;
+    let (periods, definitions) = tokio::try_join!(
+        data(cx).goal_periods_from(user.id, from),
+        data(cx).nutrient_definitions(),
+    )?;
+    let first_start = periods.first().map_or(from, |period| period.starts_on);
+    let previous = data(cx)
+        .goal_periods_before(user.id, first_start, 1)
+        .await?
+        .pop();
+    Ok(Json(PeriodsResponse {
+        periods,
+        previous,
+        nutrients: definitions
+            .into_iter()
+            .map(|definition| Nutrient {
+                code: definition.code,
+                name: definition.name,
+                unit: definition.unit,
+                goal: None,
+                show_by_default: definition.show_by_default,
+            })
+            .collect(),
+    }))
+}
+
+#[route(GET "/api/goal-periods/history")]
+#[tracing::instrument(name = "api::goals::history", level = "debug", skip_all)]
+async fn history(cx: &Cx) -> Result<Json<HistoryResponse>> {
+    let user = auth::require_user(cx).await?;
+    let query = query_params::<HistoryQuery>(cx)?;
+    let before = date(&query.before)?;
+    let limit = query.limit.unwrap_or(5);
+    if !(1..=100).contains(&limit) {
+        return Err(bad_request("limit must be between 1 and 100").into());
+    }
+    let mut periods = data(cx)
+        .goal_periods_before(user.id, before, i64::from(limit) + 1)
+        .await?;
+    let has_more = periods.len() > limit as usize;
+    periods.truncate(limit as usize);
+    let next = if has_more {
+        periods.last().map(|period| period.starts_on)
+    } else {
+        None
+    };
+    Ok(Json(HistoryResponse {
+        rows: periods
+            .into_iter()
+            .map(|period| HistoryRow {
+                until: period.until,
+                period,
+            })
+            .collect(),
+        next,
+    }))
+}
+
+#[route(PUT "/api/goal-periods")]
+#[tracing::instrument(name = "api::goals::save_period", level = "debug", skip_all)]
+async fn save_period(cx: &Cx, Json(input): Json<SavePeriodInput>) -> Result<()> {
+    let user = auth::require_user(cx).await?;
+    let starts_on = date(&input.goals.starts_on)?;
+    let previous = input.previous_starts_on.as_deref().map(date).transpose()?;
+    let until = input.until.as_deref().map(date).transpose()?;
+    let mut replacements = input
+        .replace_starts
+        .iter()
+        .map(|start| date(start))
+        .collect::<Result<Vec<_>>>()?;
+    replacements.sort();
+    let definitions = data(cx).nutrient_definitions().await?;
+    let nutrients = validate_goals(&input.goals, &definitions)?;
+    let result = data(cx)
+        .save_goal_period(
+            NewGoalProfile {
+                user_id: user.id,
+                starts_on,
+                daily_burn_kj: input.goals.daily_burn_kcal.map(|value| value * KJ_PER_KCAL),
+                food_adjustment_kj: input
+                    .goals
+                    .food_adjustment_kcal
+                    .map(|value| value * KJ_PER_KCAL),
+                water_ml: input.goals.water_ml,
+                nutrients: &nutrients,
+            },
+            previous,
+            until,
+            &replacements,
+        )
+        .await?;
+    match result {
+        GoalPeriodWriteResult::Saved => Ok(()),
+        GoalPeriodWriteResult::NotFound => Err(not_found().into()),
+        GoalPeriodWriteResult::ReplacementRequired => {
+            Err(bad_request("Review and confirm the periods being replaced").into())
+        }
+        GoalPeriodWriteResult::InvalidEnd => {
+            Err(bad_request("Until must be a later saved start date").into())
+        }
+    }
+}
+
+#[route(DELETE "/api/goal-periods/{period_start}")]
+#[tracing::instrument(name = "api::goals::delete_period", level = "debug", skip_all)]
+async fn delete_period(cx: &Cx) -> Result<()> {
+    let user = auth::require_user(cx).await?;
+    let start = *path_param::<PeriodStart>(cx)?;
+    if !data(cx).delete_goal_period(user.id, start).await? {
+        return Err(not_found().into());
+    }
+    Ok(())
+}
+
+fn validate_goals(
+    input: &SaveGoalsInput,
+    definitions: &[NutrientDefinition],
+) -> Result<Vec<NewNutrientGoal>> {
     validate_energy(input.daily_burn_kcal, input.food_adjustment_kcal)?;
     if input
         .water_ml
@@ -162,7 +335,6 @@ async fn save(cx: &Cx, Json(input): Json<SaveGoalsInput>) -> Result<()> {
         return Err(bad_request("water goal must be between 10 and 100000 ml").into());
     }
 
-    let definitions = data(cx).nutrient_definitions().await?;
     let definitions_by_code: HashMap<_, _> = definitions
         .iter()
         .map(|definition| (definition.code.as_str(), definition))
@@ -185,18 +357,7 @@ async fn save(cx: &Cx, Json(input): Json<SaveGoalsInput>) -> Result<()> {
         });
     }
 
-    data(cx)
-        .save_goal_profile(NewGoalProfile {
-            user_id: user.id,
-            starts_on,
-            daily_burn_kj: input.daily_burn_kcal.map(|value| value * KJ_PER_KCAL),
-            food_adjustment_kj: input.food_adjustment_kcal.map(|value| value * KJ_PER_KCAL),
-            water_ml: input.water_ml,
-            nutrients: &nutrients,
-        })
-        .await?;
-
-    Ok(())
+    Ok(nutrients)
 }
 
 fn validate_energy(daily_burn: Option<f64>, adjustment: Option<f64>) -> Result<()> {

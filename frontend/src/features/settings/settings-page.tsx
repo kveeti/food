@@ -12,6 +12,7 @@ import { Field } from "../../ui/input/field.tsx";
 import { Input } from "../../ui/input/input.tsx";
 import { I18n } from "../i18n/i18n.tsx";
 import { WeightSection } from "../weight/weight-section.tsx";
+import { GoalsSection } from "./goals-section.tsx";
 
 const schema = v.object({
   locale: v.pipe(v.string(), v.trim(), v.nonEmpty("Enter a locale")),
@@ -74,6 +75,7 @@ export default function SettingsPage(props: { user: User }) {
         <div className="mx-auto w-full max-w-[var(--page-max-width)] px-[var(--page-padding)] pt-8 pb-[calc(var(--nav-clearance)+2.5rem)]">
           {!needsSetup && (
             <I18n locale={props.user.locale!} timeZone={props.user.timezone!}>
+              <GoalsSection />
               <WeightSection />
             </I18n>
           )}
@@ -191,6 +193,7 @@ function SaveIndicator(props: { status: SaveStatus }) {
   return (
     <div
       role="status"
+      aria-label="Settings save status"
       aria-live="polite"
       aria-atomic="true"
       className="grid h-8 min-w-8 shrink-0 place-items-center"

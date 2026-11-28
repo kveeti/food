@@ -1,0 +1,29 @@
+.scheduleTrigger svg {
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.scheduleTrigger[data-panel-open] svg {
+  transform: rotate(180deg);
+}
+
+.schedulePanel {
+  height: var(--collapsible-panel-height);
+  overflow: hidden;
+  opacity: 1;
+  transition:
+    height 180ms cubic-bezier(0.4, 0, 0.3, 1),
+    opacity 180ms cubic-bezier(0.4, 0, 0.3, 1);
+}
+
+.schedulePanel[data-starting-style],
+.schedulePanel[data-ending-style] {
+  height: 0;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scheduleTrigger svg,
+  .schedulePanel {
+    transition: none;
+  }
+}

@@ -180,3 +180,67 @@ test("logs water with the glass and bottle controls", async ({ page }) => {
   await expect(total).toHaveText("1,500 ml");
   await expectSameDocument(page);
 });
+
+test("keeps profile edits after a failed save and saves them after another edit", async ({
+  page,
+}) => {
+  await login(page);
+  await finishSetup(page);
+  await page.getByRole("link", { name: "You" }).click();
+
+  let isFailing = true;
+  await page.route("**/api/settings", (route) =>
+    route.request().method() === "PUT" && isFailing
+      ? route.fulfill({ status: 500, body: "Save failed" })
+      : route.continue(),
+  );
+  const status = page.getByRole("status", { name: "Settings save status" });
+  await page.getByLabel("Locale", { exact: true }).fill("fi-FI");
+  await page.getByLabel("Timezone", { exact: true }).fill("Pacific/Honolulu");
+  await expect(page.getByRole("alert")).toHaveText("Error saving settings");
+  await expect(status).toContainText("Settings not saved");
+  await expect(page.getByLabel("Locale", { exact: true })).toHaveValue("fi-FI");
+  await expect(page.getByLabel("Timezone", { exact: true })).toHaveValue(
+    "Pacific/Honolulu",
+  );
+
+  isFailing = false;
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/settings") &&
+      response.request().method() === "PUT",
+  );
+  await page.getByLabel("Locale", { exact: true }).fill("en-FI");
+  expect((await saved).ok()).toBe(true);
+  await expect(status).toContainText("Saved");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel("Locale", { exact: true })).toHaveValue("en-FI");
+  await expect(page.getByLabel("Timezone", { exact: true })).toHaveValue(
+    "Pacific/Honolulu",
+  );
+});
+
+test("shows save status only while saving and soon after", async ({ page }) => {
+  await login(page);
+  await finishSetup(page);
+  await page.getByRole("link", { name: "You" }).click();
+
+  let releaseSave!: () => void;
+  const saveGate = new Promise<void>((resolve) => {
+    releaseSave = resolve;
+  });
+  await page.route("**/api/settings", async (route) => {
+    if (route.request().method() === "PUT") await saveGate;
+    await route.continue();
+  });
+
+  const status = page.getByRole("status", { name: "Settings save status" });
+  await page.getByLabel("Locale", { exact: true }).fill("en-FI");
+  await expect(status).toBeEmpty();
+  await expect(status).toContainText("Saving settings");
+
+  releaseSave();
+  await expect(status).toContainText("Saved");
+  await expect(status).toBeEmpty({ timeout: 3_000 });
+});
