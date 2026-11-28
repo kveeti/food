@@ -8,9 +8,10 @@ async fn main() -> Result<()> {
         .fetch_one(&pool)
         .await?;
     ensure!(
-        database.starts_with("food_e2e_"),
+        database == "food_e2e",
         "test catalog requires a disposable E2E database"
     );
+    sqlx::migrate!().run(&pool).await?;
     sqlx::raw_sql(include_str!("catalog.sql"))
         .execute(&pool)
         .await?;

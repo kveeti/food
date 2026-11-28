@@ -1,15 +1,17 @@
-import type { Page } from "@playwright/test";
-
-import { expect } from "./fixtures.ts";
+import { expect, type Page } from "@playwright/test";
 
 export async function login(page: Page) {
   await page.goto("/");
   await expect(page).toHaveURL(/\/sign-in$/);
   await page.getByRole("link", { name: "Sign in", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Pick a dev user" }),
-  ).toBeVisible();
-  await page.getByRole("link", { name: /alice/ }).click();
+  await signInAsNewUser(page);
+}
+
+export async function signInAsNewUser(page: Page) {
+  const alice = page.getByRole("link", { name: /alice/ });
+  const url = new URL((await alice.getAttribute("href")) ?? "");
+  url.searchParams.set("sub", `e2e-${crypto.randomUUID()}`);
+  await page.goto(url.toString());
   await expect(page).toHaveURL(/\/settings$/);
 }
 

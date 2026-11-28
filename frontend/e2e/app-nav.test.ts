@@ -1,4 +1,5 @@
-import { expect, test } from "./fixtures.ts";
+import { expect, test } from "@playwright/test";
+
 import { finishSetup, login } from "./helpers.ts";
 
 test("moves between Today, Log, and You", async ({ page }) => {

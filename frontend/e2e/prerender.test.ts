@@ -1,7 +1,6 @@
-import type { Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-import { expect, test } from "./fixtures.ts";
-import { finishSetup } from "./helpers.ts";
+import { finishSetup, signInAsNewUser } from "./helpers.ts";
 
 test.skip(process.env.E2E_PREVIEW !== "1", "Requires the production build");
 test.describe.configure({ mode: "default" });
@@ -38,8 +37,7 @@ test("hydrates sign-in and completes login and logout", async ({ page }) => {
   await page.goto("/sign-in");
   await waitForPreload();
   await page.getByRole("link", { name: "Sign in", exact: true }).click();
-  await page.getByRole("link", { name: /alice/ }).click();
-  await expect(page).toHaveURL(/\/settings$/);
+  await signInAsNewUser(page);
   await finishSetup(page);
 
   await page.getByRole("link", { name: "You", exact: true }).click();

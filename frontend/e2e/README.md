@@ -12,5 +12,6 @@ testing unrelated things, not just because it has many lines.
 - Check that the app works, not exact spacing, fonts, colors, CSS or DOM structure.
 - Keep SQL and database checks in backend tests.
 
-Each test must have its own backend and database. The setup here handles that,
-loads sample foods from `backend/test-support/`, and cleans up afterward.
+`make e2e` starts one database, backend, sign-in provider, and Vite for the run,
+loads sample foods from `backend/test-support/`, and cleans up afterward. Each
+test signs in as a new user, so tests share only the sample foods.

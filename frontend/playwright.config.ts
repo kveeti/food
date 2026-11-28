@@ -6,8 +6,8 @@ export default defineConfig({
   testDir: "./e2e",
   fullyParallel: true,
   timeout: 30_000,
-  globalSetup: "./e2e/global-setup.ts",
   use: {
+    baseURL: process.env.E2E_URL,
     ...devices["iPhone 13"],
     locale: "en-US",
     timezoneId: "Europe/Helsinki",

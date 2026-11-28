@@ -1,4 +1,5 @@
-import { expect, test } from "./fixtures.ts";
+import { expect, test } from "@playwright/test";
+
 import { finishSetup, login, openWaterDrawer } from "./helpers.ts";
 
 test("deletion errors stay on each failed row", async ({ page }) => {

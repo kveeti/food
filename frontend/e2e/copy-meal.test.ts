@@ -1,7 +1,6 @@
-import type { Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import type { FoodEntry, FoodMeal } from "../src/api/food.ts";
-import { test, expect } from "./fixtures.ts";
 import { finishSetup, login } from "./helpers.ts";
 
 async function addFood(

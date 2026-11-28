@@ -1,7 +1,6 @@
 import { Temporal } from "@js-temporal/polyfill";
-import type { Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-import { expect, test } from "./fixtures.ts";
 import { finishSetup, login } from "./helpers.ts";
 
 async function openYou(page: Page) {

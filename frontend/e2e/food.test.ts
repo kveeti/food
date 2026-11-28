@@ -1,4 +1,5 @@
-import { test, expect } from "./fixtures.ts";
+import { test, expect } from "@playwright/test";
+
 import { finishSetup, login } from "./helpers.ts";
 
 test("keeps the previous empty result visible during the next search", async ({

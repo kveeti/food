@@ -1,4 +1,5 @@
-import { expect, test } from "./fixtures.ts";
+import { expect, test } from "@playwright/test";
+
 import {
   closeWaterDrawer,
   finishSetup,

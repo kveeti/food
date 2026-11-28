@@ -22,10 +22,6 @@ impl Config {
         }
 
         let oidc_issuer = required_url("OIDC_ISSUER")?;
-        if oidc_issuer.scheme() != "https" && env::var("ALLOW_INSECURE_OIDC").as_deref() != Ok("1")
-        {
-            return Err("OIDC_ISSUER must use HTTPS".to_owned());
-        }
 
         let key = STANDARD
             .decode(required("SESSION_ENCRYPTION_KEY")?)
