@@ -4,7 +4,22 @@ use super::*;
 async fn copies_selected_snapshots_with_new_amounts_and_local_time(pool: PgPool) -> Result<()> {
     let (data, user, _) = setup(pool).await?;
     let day = NaiveDate::from_ymd_opt(2026, 1, 10).unwrap();
-    let apple = log_food(&data, user, day, MealChoice::Breakfast).await?;
+    let apple_id = "00000000-0000-4000-8000-000000000001".parse()?;
+    let apple = data
+        .add_food(
+            user,
+            NewFoodEntry {
+                meal: MealChoice::Breakfast,
+                meal_id: None,
+                food_id: apple_id,
+                amount: 100.0,
+                unit: "g",
+                date: day,
+                timezone: "Europe/Helsinki",
+            },
+        )
+        .await?
+        .unwrap();
     let source = apple.meal_id.as_deref().unwrap().parse()?;
     let juice = data
         .add_food(
@@ -16,12 +31,26 @@ async fn copies_selected_snapshots_with_new_amounts_and_local_time(pool: PgPool)
                 amount: 200.0,
                 unit: "ml",
                 date: day,
-                timezone: "UTC",
+                timezone: "Europe/Helsinki",
             },
         )
         .await?
         .unwrap();
-    let omitted = log_food(&data, user, day, MealChoice::ContinuePrevious).await?;
+    let omitted = data
+        .add_food(
+            user,
+            NewFoodEntry {
+                meal: MealChoice::ContinuePrevious,
+                meal_id: Some(source),
+                food_id: apple_id,
+                amount: 100.0,
+                unit: "g",
+                date: day,
+                timezone: "Europe/Helsinki",
+            },
+        )
+        .await?
+        .unwrap();
     sqlx::query("DELETE FROM foods WHERE id = $1")
         .bind(apple.food_id.as_deref().unwrap().parse::<Uuid>()?)
         .execute(&data.pool)
@@ -87,7 +116,7 @@ async fn copies_selected_snapshots_with_new_amounts_and_local_time(pool: PgPool)
     }
     data.update_food_entry(user, copy.entries[1].id.parse()?, 300.0)
         .await?;
-    let original = data.food_meals(user, day, "UTC").await?;
+    let original = data.food_meals(user, day, "Europe/Helsinki").await?;
     let original = original
         .iter()
         .find(|meal| meal.id == apple.meal_id)
