@@ -1,11 +1,10 @@
-use std::{
-    collections::BTreeMap,
-    io::{BufRead, BufReader, Read},
-};
+use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
+use async_compression::tokio::bufread::GzipDecoder;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 
 use crate::{
     database::ImportWriter,
@@ -16,19 +15,45 @@ use crate::{
 const BATCH_SIZE: usize = 500;
 const ETHANOL_GRAMS_PER_MILLILITRE: f64 = 0.789;
 
-pub async fn import(reader: impl Read, writer: &mut ImportWriter<'_>) -> Result<ImportReport> {
+pub async fn import(
+    gzip: impl AsyncBufRead + Unpin,
+    countries: &[String],
+    writer: &mut ImportWriter<'_>,
+) -> Result<ImportReport> {
     let mut report = ImportReport::default();
     let mut batch = ImportBatch::default();
-    let reader = BufReader::with_capacity(1024 * 1024, reader);
+    let mut decoder = GzipDecoder::new(gzip);
+    decoder.multiple_members(true);
+    let mut lines = BufReader::with_capacity(1024 * 1024, decoder).lines();
+    let mut line_number = 0;
 
-    for (line_index, line) in reader.lines().enumerate() {
-        let line = line?;
+    while let Some(line) = lines.next_line().await? {
+        if batch.touched_source_ids.len() >= BATCH_SIZE {
+            writer.write_batch(batch).await?;
+            batch = ImportBatch::default();
+        }
+
+        line_number += 1;
         if line.trim().is_empty() {
             continue;
         }
         report.scanned_foods += 1;
-        let product: OffProduct = serde_json::from_str(&line)
-            .with_context(|| format!("invalid Open Food Facts JSON on line {}", line_index + 1))?;
+        let invalid_line = || format!("invalid Open Food Facts JSON on line {line_number}");
+
+        let listing: OffListing = serde_json::from_str(&line).with_context(invalid_line)?;
+        let is_sold_in_countries = listing.countries_tags.as_array().is_some_and(|tags| {
+            tags.iter()
+                .filter_map(Value::as_str)
+                .any(|tag| countries.iter().any(|country| country == tag))
+        });
+        if !is_sold_in_countries {
+            if writer.is_delta() {
+                batch.touched_source_ids.extend(text(&listing.code));
+            }
+            continue;
+        }
+
+        let product: OffProduct = serde_json::from_str(&line).with_context(invalid_line)?;
         let Some(source_id) = text(&product.code) else {
             continue;
         };
@@ -37,11 +62,6 @@ pub async fn import(reader: impl Read, writer: &mut ImportWriter<'_>) -> Result<
             report.imported_foods += 1;
             report.imported_values += food.nutrients.len() as u64;
             batch.foods.push(food);
-        }
-
-        if batch.touched_source_ids.len() >= BATCH_SIZE {
-            writer.write_batch(batch).await?;
-            batch = ImportBatch::default();
         }
     }
     writer.write_batch(batch).await?;
@@ -205,6 +225,14 @@ fn product_names(product: &OffProduct) -> Vec<FoodName> {
         }
     }
     names
+}
+
+#[derive(Deserialize)]
+struct OffListing {
+    #[serde(default)]
+    code: Value,
+    #[serde(default)]
+    countries_tags: Value,
 }
 
 #[derive(Deserialize)]

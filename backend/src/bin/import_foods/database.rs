@@ -25,11 +25,6 @@ impl<'a> ImportWriter<'a> {
         source: &'static str,
         mode: ImportMode,
     ) -> Result<Self> {
-        sqlx::query("SELECT pg_advisory_lock(hashtextextended($1, 0))")
-            .bind(format!("food-import:{source}"))
-            .execute(&mut *connection)
-            .await?;
-
         match mode {
             ImportMode::Full {
                 snapshot_end: Some(snapshot_end),
@@ -93,6 +88,10 @@ impl<'a> ImportWriter<'a> {
 
     pub fn registry(&self) -> &NutrientRegistry {
         &self.registry
+    }
+
+    pub fn is_delta(&self) -> bool {
+        matches!(self.mode, ImportMode::Delta { .. })
     }
 
     pub async fn write_batch(&mut self, batch: ImportBatch) -> Result<()> {
@@ -374,10 +373,11 @@ impl<'a> ImportWriter<'a> {
         }
 
         transaction.commit().await?;
-        sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1, 0))")
-            .bind(format!("food-import:{}", self.source))
-            .execute(&mut *self.connection)
-            .await?;
+        sqlx::raw_sql(
+            "DROP TABLE import_touched_foods, import_foods, import_food_names, import_food_nutrients",
+        )
+        .execute(&mut *self.connection)
+        .await?;
         Ok(())
     }
 }
@@ -398,15 +398,18 @@ fn deduplicate(batch: ImportBatch) -> ImportBatch {
     }
 }
 
+pub async fn off_cursor(connection: &mut PgConnection) -> Result<Option<i64>> {
+    let cursor = sqlx::query_scalar("SELECT last_delta_end FROM off_sync_state WHERE singleton")
+        .fetch_one(connection)
+        .await?;
+    Ok(cursor)
+}
+
 async fn validate_full(connection: &mut PgConnection, snapshot_end: i64) -> Result<()> {
     if snapshot_end <= 0 {
         bail!("full snapshot timestamp must be positive");
     }
-    let cursor: Option<i64> =
-        sqlx::query_scalar("SELECT last_delta_end FROM off_sync_state WHERE singleton")
-            .fetch_one(connection)
-            .await?;
-    if let Some(cursor) = cursor
+    if let Some(cursor) = off_cursor(connection).await?
         && snapshot_end < cursor
     {
         bail!("full snapshot at {snapshot_end} is older than OFF cursor {cursor}");
@@ -418,11 +421,7 @@ async fn validate_delta(connection: &mut PgConnection, start: i64, end: i64) -> 
     if start >= end {
         bail!("delta start must be before its end");
     }
-    let cursor: Option<i64> =
-        sqlx::query_scalar("SELECT last_delta_end FROM off_sync_state WHERE singleton")
-            .fetch_one(connection)
-            .await?;
-    validate_cursor(cursor, start, end)
+    validate_cursor(off_cursor(connection).await?, start, end)
 }
 
 async fn validate_delta_transaction(

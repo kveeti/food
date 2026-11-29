@@ -60,35 +60,21 @@ cargo run --manifest-path backend/Cargo.toml \
 
 ### Open Food Facts
 
-Download the full Open Food Facts JSONL gzip export, then filter it to Finland:
-
-```sh
-scripts/extract-off-finland.sh \
-  "path/to/openfoodfacts-products.jsonl.gz" \
-  "path/to/openfoodfacts-finland.jsonl.gz"
-```
-
-Use the export's `Last-Modified` HTTP date as the snapshot end time.
+Import the full export, then the newer deltas. Use the same countries for both:
 
 ```sh
 cargo run --manifest-path backend/Cargo.toml \
   --features import-tools --bin import-foods -- \
-  off-full --snapshot-end 'LAST-MODIFIED DATE' \
-  "path/to/openfoodfacts-finland.jsonl.gz"
+  off-full-sync --country en:finland --country en:germany \
+  "https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz"
 ```
-
-Download OFF deltas manually, filter each to Finland with the script above,
-then import them in order:
 
 ```sh
 cargo run --manifest-path backend/Cargo.toml \
   --features import-tools --bin import-foods -- \
-  off-delta --start START --end END \
-  "path/to/openfoodfacts-finland-delta.jsonl.gz"
+  off-sync --country en:finland --country en:germany \
+  "https://static.openfoodfacts.org/data/delta/index.txt"
 ```
-
-Use the delta's Unix start and end times. The importer checks for gaps and
-overlap.
 
 ## Configuration
 

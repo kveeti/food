@@ -2,16 +2,16 @@ mod database;
 mod fineli;
 mod model;
 mod nutrients;
+mod off_sync;
 mod open_food_facts;
 
-use std::{env, fs::File, io, path::PathBuf};
+use std::{env, path::PathBuf};
 
 use anyhow::{Context, Result, bail};
-use chrono::DateTime;
 use database::{ImportMode, ImportWriter};
-use flate2::read::MultiGzDecoder;
-use model::{ImportReport, SOURCE_FINELI, SOURCE_OFF};
+use model::{ImportReport, SOURCE_FINELI};
 use sqlx::{Connection, PgConnection};
+use url::Url;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -20,7 +20,7 @@ async fn main() -> Result<()> {
     let mut connection = PgConnection::connect(&database_url).await?;
     sqlx::migrate!().run(&mut connection).await?;
 
-    let (report, writer) = match command {
+    match command {
         Command::Fineli { directory } => {
             let mut writer = ImportWriter::start(
                 &mut connection,
@@ -29,43 +29,33 @@ async fn main() -> Result<()> {
             )
             .await?;
             let report = fineli::import(&directory, &mut writer).await?;
-            (report, writer)
+            writer.finish().await?;
+            print_report(&report);
+            Ok(())
         }
-        Command::OffFull {
-            snapshot_end,
-            input,
-        } => {
-            let mut writer = ImportWriter::start(
-                &mut connection,
-                SOURCE_OFF,
-                ImportMode::Full {
-                    snapshot_end: Some(snapshot_end),
-                },
-            )
-            .await?;
-            let report = open_food_facts::import(open_gzip(&input)?, &mut writer).await?;
-            (report, writer)
-        }
-        Command::OffDelta { start, end, input } => {
-            let mut writer = ImportWriter::start(
-                &mut connection,
-                SOURCE_OFF,
-                ImportMode::Delta { start, end },
-            )
-            .await?;
-            let report = open_food_facts::import(open_gzip(&input)?, &mut writer).await?;
-            (report, writer)
-        }
-    };
-    writer.finish().await?;
-    print_report(&report);
-    Ok(())
+        Command::OffSync {
+            index_url,
+            countries,
+        } => off_sync::sync_deltas(&mut connection, &index_url, &countries).await,
+        Command::OffFullSync {
+            export_url,
+            countries,
+        } => off_sync::sync_full(&mut connection, &export_url, &countries).await,
+    }
 }
 
 enum Command {
-    Fineli { directory: PathBuf },
-    OffFull { snapshot_end: i64, input: String },
-    OffDelta { start: i64, end: i64, input: String },
+    Fineli {
+        directory: PathBuf,
+    },
+    OffSync {
+        index_url: Url,
+        countries: Vec<String>,
+    },
+    OffFullSync {
+        export_url: Url,
+        countries: Vec<String>,
+    },
 }
 
 fn parse_command(arguments: Vec<String>) -> Result<Command> {
@@ -73,51 +63,36 @@ fn parse_command(arguments: Vec<String>) -> Result<Command> {
         [command, directory] if command == "fineli" => Ok(Command::Fineli {
             directory: directory.into(),
         }),
-        [command, flag, snapshot_end, input]
-            if command == "off-full" && flag == "--snapshot-end" =>
-        {
-            Ok(Command::OffFull {
-                snapshot_end: parse_timestamp(snapshot_end)?,
-                input: input.clone(),
-            })
-        }
-        [command, start_flag, start, end_flag, end, input]
-            if command == "off-delta" && start_flag == "--start" && end_flag == "--end" =>
-        {
-            Ok(Command::OffDelta {
-                start: parse_timestamp(start)?,
-                end: parse_timestamp(end)?,
-                input: input.clone(),
-            })
-        }
-        _ => bail!(
-            "usage:\n  import-foods fineli DIRECTORY\n  import-foods off-full --snapshot-end TIMESTAMP JSONL.GZ|-\n  import-foods off-delta --start TIMESTAMP --end TIMESTAMP JSONL.GZ|-"
-        ),
+        [command, flags @ .., url] if command == "off-sync" => Ok(Command::OffSync {
+            index_url: Url::parse(url)?,
+            countries: parse_countries(flags)?,
+        }),
+        [command, flags @ .., url] if command == "off-full-sync" => Ok(Command::OffFullSync {
+            export_url: Url::parse(url)?,
+            countries: parse_countries(flags)?,
+        }),
+        _ => bail!("{USAGE}"),
     }
 }
 
-fn parse_timestamp(value: &str) -> Result<i64> {
-    if let Ok(timestamp) = value.parse::<i64>() {
-        return Ok(timestamp);
+fn parse_countries(flags: &[String]) -> Result<Vec<String>> {
+    let countries = flags
+        .chunks(2)
+        .map(|pair| match pair {
+            [flag, country] if flag == "--country" => Some(country.clone()),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>();
+    match countries {
+        Some(countries) if !countries.is_empty() => Ok(countries),
+        _ => bail!("{USAGE}"),
     }
-    if let Ok(timestamp) = DateTime::parse_from_rfc3339(value) {
-        return Ok(timestamp.timestamp());
-    }
-    if let Ok(timestamp) = DateTime::parse_from_rfc2822(value) {
-        return Ok(timestamp.timestamp());
-    }
-    bail!("invalid timestamp {value:?}; use Unix seconds, RFC 3339, or RFC 2822")
 }
 
-fn open_gzip(path: &str) -> Result<Box<dyn io::Read>> {
-    if path == "-" {
-        Ok(Box::new(MultiGzDecoder::new(io::stdin())))
-    } else {
-        Ok(Box::new(MultiGzDecoder::new(
-            File::open(path).with_context(|| format!("could not open {path}"))?,
-        )))
-    }
-}
+const USAGE: &str = "usage:
+  import-foods fineli DIRECTORY
+  import-foods off-sync --country TAG [--country TAG]... INDEX_URL
+  import-foods off-full-sync --country TAG [--country TAG]... EXPORT_URL";
 
 fn print_report(report: &ImportReport) {
     let ignored_values = report.ignored_values.values().sum::<u64>();
@@ -152,23 +127,5 @@ fn print_report(report: &ImportReport) {
     }
     for (key, count) in &report.unknown_values {
         println!("unknown nutrient: {key} ({count})");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn timestamps_accept_off_cursors_and_http_dates() {
-        assert_eq!(parse_timestamp("1722686400").unwrap(), 1_722_686_400);
-        assert_eq!(
-            parse_timestamp("2024-08-03T12:00:00Z").unwrap(),
-            1_722_686_400
-        );
-        assert_eq!(
-            parse_timestamp("Sat, 03 Aug 2024 12:00:00 GMT").unwrap(),
-            1_722_686_400
-        );
     }
 }
