@@ -26,12 +26,14 @@
     "@visx/responsive": "^4.0.0",
     "@visx/scale": "^4.0.0",
     "@visx/shape": "^4.0.0",
+    "barcode-detector": "3.2.5",
     "framer-motion": "^13.2.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "sonner": "^2.0.8",
     "valibot": "^1.4.2",
-    "wouter": "^3.10.0"
+    "wouter": "^3.10.0",
+    "zxing-wasm": "3.1.8"
   },
   "devDependencies": {
     "@playwright/test": "1.61.1",
@@ -39,6 +41,7 @@
     "@types/node": "^24.13.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
     "@vitejs/plugin-react": "^6.1.1",
     "oxfmt": "^0.58.0",
     "oxlint": "^1.71.0",

@@ -1,0 +1,40 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  background: rgb(0 0 0 / 10%);
+  transition: opacity 150ms;
+}
+
+.viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 100001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.popup {
+  width: min(28rem, calc(100vw - 2rem));
+  height: min(37rem, calc(100dvh - 2rem));
+  overflow: hidden;
+  border-radius: var(--radius-2xl);
+  background: black;
+  outline: none;
+  transition: opacity 150ms;
+}
+
+.popup[data-starting-style],
+.popup[data-ending-style],
+.backdrop[data-starting-style],
+.backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backdrop,
+  .popup {
+    transition: none;
+  }
+}

@@ -1,6 +1,7 @@
 import type { Ref } from "react";
 import { useLocation, useSearch } from "wouter";
 
+import { BarcodeScanner } from "../food/barcode-scanner.tsx";
 import { FoodSearch } from "../food/food-search.tsx";
 import { WaterTrigger } from "../water/water-trigger.tsx";
 
@@ -32,6 +33,9 @@ export function SearchSection(props: { inputRef: Ref<HTMLInputElement> }) {
             inputRef={props.inputRef}
           />
         </div>
+        <BarcodeScanner
+          onSelect={(food) => update({ food: food.id, q: null })}
+        />
         <WaterTrigger
           type="button"
           aria-label="Log water"

@@ -2,6 +2,114 @@ import { test, expect } from "@playwright/test";
 
 import { finishSetup, login } from "./helpers.ts";
 
+test("looks up food by barcode", async ({ page }) => {
+  await login(page);
+  await finishSetup(page);
+
+  const response = await page.request.get("/api/foods/barcode?code=12345670");
+  expect(response.ok()).toBe(true);
+  expect(await response.json()).toMatchObject({
+    id: "00000000-0000-4000-8000-000000000002",
+    display_name: "Apple juice",
+  });
+
+  expect(
+    (await page.request.get("/api/foods/barcode?code=12345671")).status(),
+  ).toBe(404);
+  expect(
+    (await page.request.get("/api/foods/barcode?code=invalid")).status(),
+  ).toBe(400);
+});
+
+test("finds food by typing its barcode into search", async ({ page }) => {
+  await login(page);
+  await finishSetup(page);
+
+  const search = page.getByRole("combobox", { name: "Search foods" });
+  await search.fill("12345670");
+  await expect(
+    page.getByRole("option", { name: "Apple juice Orchard · Open Food Facts" }),
+  ).toBeVisible();
+  await search.press("Enter");
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("food") === "00000000-0000-4000-8000-000000000002",
+  );
+});
+
+test("opens food from a scanned barcode", async ({ page }) => {
+  await page.addInitScript(() => {
+    const ean8Bars12345670 = [
+      "101",
+      "0011001",
+      "0010011",
+      "0111101",
+      "0100011",
+      "01010",
+      "1001110",
+      "1010000",
+      "1000100",
+      "1110010",
+      "101",
+    ].join("");
+
+    const canvas = document.createElement("canvas");
+    canvas.width = 400;
+    canvas.height = 200;
+    const context = canvas.getContext("2d")!;
+    setInterval(() => {
+      context.fillStyle = "white";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = "black";
+      [...ean8Bars12345670].forEach((bar, index) => {
+        if (bar === "1") context.fillRect(60 + index * 4, 40, 4, 120);
+      });
+    }, 100);
+
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => canvas.captureStream() },
+    });
+  });
+  await login(page);
+  await finishSetup(page);
+
+  await page.getByRole("button", { name: "Scan barcode" }).click();
+
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("food") === "00000000-0000-4000-8000-000000000002",
+  );
+  await expect(page.getByRole("dialog", { name: "Scan barcode" })).toHaveCount(
+    0,
+  );
+});
+
+test("shows blocked camera access in the barcode scanner", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: () =>
+          Promise.reject(
+            new DOMException("Camera access was blocked", "NotAllowedError"),
+          ),
+      },
+    });
+  });
+  await login(page);
+  await finishSetup(page);
+
+  await page.getByRole("button", { name: "Scan barcode" }).click();
+  const scanner = page.getByRole("dialog", { name: "Scan barcode" });
+  await expect(scanner).toBeVisible();
+  await expect(scanner.getByRole("status")).toContainText(
+    "Camera access was blocked. Allow it in your browser and try again.",
+  );
+  await scanner.getByRole("button", { name: "Close barcode scanner" }).click();
+  await expect(scanner).toHaveCount(0);
+});
+
 test("keeps the previous empty result visible during the next search", async ({
   page,
 }) => {

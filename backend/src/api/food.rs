@@ -29,6 +29,11 @@ struct SearchQuery {
 }
 
 #[topcoat::router::query_params(error = bad_request)]
+struct BarcodeQuery {
+    code: String,
+}
+
+#[topcoat::router::query_params(error = bad_request)]
 struct DayQuery {
     date: String,
 }
@@ -60,6 +65,7 @@ path_param!(entry_id: Uuid, error = bad_request);
 pub fn register(builder: RouterBuilder) -> RouterBuilder {
     builder
         .route(search)
+        .route(barcode)
         .route(detail)
         .route(meals)
         .route(meal_suggestion)
@@ -84,6 +90,21 @@ async fn search(cx: &Cx) -> Result<Json<Vec<Food>>> {
     Ok(Json(
         app_context::<Data>(cx).search_foods(user.id, q).await?,
     ))
+}
+
+#[route(GET "/api/foods/barcode")]
+async fn barcode(cx: &Cx) -> Result<Json<Food>> {
+    auth::require_user(cx).await?;
+    let query = query_params::<BarcodeQuery>(cx)?;
+    let code = query.code.trim();
+    if !matches!(code.len(), 8 | 12 | 13) || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(bad_request("barcode must contain 8, 12, or 13 digits").into());
+    }
+    let food = app_context::<Data>(cx)
+        .food_by_barcode(code)
+        .await?
+        .ok_or_else(not_found)?;
+    Ok(Json(food))
 }
 
 #[route(GET "/api/foods/{food_id}")]

@@ -147,6 +147,32 @@ async fn private_foods_and_entries_are_scoped_to_their_owner(pool: PgPool) -> Re
     Ok(())
 }
 
+#[sqlx::test]
+async fn finds_active_open_food_facts_food_by_barcode(pool: PgPool) -> Result<()> {
+    let (data, _, _) = setup(pool).await?;
+
+    let food = data.food_by_barcode("12345670").await?.unwrap();
+    assert_eq!(food.display_name, "Apple juice");
+    assert!(data.food_by_barcode("1").await?.is_none());
+
+    sqlx::query("UPDATE foods SET is_archived = true WHERE id = $1::uuid")
+        .bind(&food.id)
+        .execute(&data.pool)
+        .await?;
+    assert!(data.food_by_barcode("12345670").await?.is_none());
+    Ok(())
+}
+
+#[sqlx::test]
+async fn searches_open_food_facts_barcode(pool: PgPool) -> Result<()> {
+    let (data, user, _) = setup(pool).await?;
+
+    let foods = data.search_foods(user, "12345670").await?;
+    assert_eq!(foods.len(), 1);
+    assert_eq!(foods[0].display_name, "Apple juice");
+    Ok(())
+}
+
 async fn log_food(data: &Data, user: Uuid, day: NaiveDate, meal: MealChoice) -> Result<FoodEntry> {
     let food = data.search_foods(user, "omena").await?.remove(0);
     let meal_id = if matches!(meal, MealChoice::ContinuePrevious) {

@@ -100,6 +100,13 @@ export function useFoodSearchQuery(query: string) {
   });
 }
 
+export function useFoodBarcodeLookup() {
+  return useMutation({
+    mutationFn: (barcode: string) =>
+      api<Food>(`/api/foods/barcode?code=${encodeURIComponent(barcode)}`),
+  });
+}
+
 export function useFoodQuery(id: string) {
   return useQuery({
     queryKey: ["food", id],

@@ -117,14 +117,28 @@ impl Data {
              FROM foods f CROSS JOIN q
              WHERE NOT is_archived AND (owner_user_id IS NULL OR owner_user_id = $1)
                AND (search_vector @@ q.prefix OR search_fi_vector @@ q.fi
-                 OR search_sv_vector @@ q.sv OR search_en_vector @@ q.en)
-             ORDER BY (lower(display_name) = lower($2)) DESC,
+                 OR search_sv_vector @@ q.sv OR search_en_vector @@ q.en
+                 OR (source = 'open_food_facts' AND source_id = $2))
+             ORDER BY (source = 'open_food_facts' AND source_id = $2) IS TRUE DESC,
+                (lower(display_name) = lower($2)) DESC,
                 ts_rank(search_vector, q.prefix) DESC, display_name, f.id
              LIMIT 30",
         )
         .bind(user)
         .bind(query)
         .fetch_all(&self.pool)
+        .await?)
+    }
+
+    #[tracing::instrument(name = "data::food_by_barcode", level = "info", skip_all)]
+    pub async fn food_by_barcode(&self, barcode: &str) -> Result<Option<Food>> {
+        Ok(sqlx::query_as(
+            "SELECT id::text, display_name, brand, basis_unit, source
+             FROM foods
+             WHERE source = 'open_food_facts' AND source_id = $1 AND NOT is_archived",
+        )
+        .bind(barcode)
+        .fetch_optional(&self.pool)
         .await?)
     }
 
