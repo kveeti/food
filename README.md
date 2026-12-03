@@ -14,11 +14,11 @@ make dev
 `make dev` starts the frontend, backend, dev idp and PostgreSQL. Postgres is set
 up on first use at ./.dev/postgres. It keeps running until `make dbstop`
 
-The frontend uses port 11000, the backend 11001, and dev idp 11002 by default.
+The frontend uses port 8500, the backend 8501, and dev idp 8502 by default.
 To go custom, set them manually:
 
 ```sh
-make dev PORT=11100 BACKEND_PORT=11101 IDP_PORT=11102
+make dev PORT=8600 BACKEND_PORT=8601 IDP_PORT=8602
 ```
 
 To use an existing database instead, set DATABASE_URL:
@@ -29,6 +29,9 @@ make dev DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5555/postgres
 
 `make db` opens `psql` using `DATABASE_URL`.
 
+- `make https ADDRESS=192.168.1.10` runs dev over HTTPS on all addresses,
+  for using the camera on a phone. Set ADDRESS to an IP or hostname the phone
+  can reach
 - `make check` runs formatting checks, tests, and lints
 - `make fmt` formats the code
 - `make build` builds the backend and frontend

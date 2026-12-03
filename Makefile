@@ -1,32 +1,38 @@
 include dev-idp.env
 
-PORT ?= 11000
-BACKEND_PORT ?= 11001
-IDP_PORT ?= 11002
+PORT ?= 8500
+BACKEND_PORT ?= 8501
+IDP_PORT ?= 8502
+ADDRESS ?= 127.0.0.1
+LISTEN_HOST = 127.0.0.1
 PGDATA := $(CURDIR)/.dev/postgres
 export DATABASE_URL ?= postgres://postgres@localhost/postgres?host=$(PGDATA)
 
-export APP_URL = http://localhost:$(PORT)
-export OIDC_ISSUER = http://localhost:$(IDP_PORT)
+export APP_URL = http://$(ADDRESS):$(PORT)
+export OIDC_ISSUER = http://$(ADDRESS):$(IDP_PORT)
 export OIDC_CLIENT_ID = $(DEV_OIDC_CLIENT_ID)
 export OIDC_CLIENT_SECRET = $(DEV_OIDC_CLIENT_SECRET)
 export OIDC_AUDIENCE =
 export SESSION_ENCRYPTION_KEY = $(DEV_SESSION_ENCRYPTION_KEY)
 export DEV_BACKEND_URL = http://127.0.0.1:$(BACKEND_PORT)
 
-.PHONY: dev frontend backend dev-idp dbstart dbstop db preview preview-frontend preview-backend preview-idp build build-frontend build-backend check e2e e2e-preview fmt
+.PHONY: dev https frontend backend dev-idp dbstart dbstop db preview preview-frontend preview-backend preview-idp build build-frontend build-backend check e2e e2e-preview fmt
 MAKEFLAGS += -j
 
 dev: frontend backend dev-idp
 
+https: LISTEN_HOST = 0.0.0.0
+https: export APP_URL = https://$(ADDRESS):$(PORT)
+https: frontend backend dev-idp
+
 frontend:
-	@cd frontend && pnpm run dev --host 127.0.0.1 --port $(PORT)
+	@cd frontend && pnpm run dev --host $(LISTEN_HOST) --port $(PORT)
 
 backend: dbstart
 	@cd backend && HOST=127.0.0.1 PORT=$(BACKEND_PORT) cargo watch -x 'run --bin food-backend'
 
 dev-idp:
-	@cd backend && HOST=127.0.0.1 PORT=$(IDP_PORT) cargo watch -x 'run --bin dev_idp'
+	@cd backend && HOST=$(LISTEN_HOST) PORT=$(IDP_PORT) cargo watch -x 'run --bin dev_idp'
 
 dbstart:
 	@mkdir -p "$(PGDATA)"

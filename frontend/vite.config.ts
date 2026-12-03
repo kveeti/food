@@ -1,15 +1,19 @@
 import { fileURLToPath } from "node:url";
 
 import tailwindcss from "@tailwindcss/vite";
+import basicSsl from "@vitejs/plugin-basic-ssl";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { vitePrerenderPlugin } from "vite-prerender-plugin";
 
+const isHttps = process.env.APP_URL?.startsWith("https:");
+
 export default defineConfig({
   cacheDir: process.env.VITE_CACHE_DIR ?? "node_modules/.vite",
-  plugins: [react(), tailwindcss(), ...prerenderLogin()],
+  plugins: [isHttps && basicSsl(), react(), tailwindcss(), ...prerenderLogin()],
   server: {
     strictPort: true,
+    allowedHosts: isHttps || undefined,
     proxy: {
       "/api": {
         target: process.env.DEV_BACKEND_URL,
