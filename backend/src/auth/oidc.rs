@@ -16,6 +16,7 @@ use crate::{auth::jwks::Jwks, config::Config};
 const LOGOUT_EVENT: &str = "http://schemas.openid.net/event/backchannel-logout";
 const LOGOUT_TOKEN_MAX_AGE_SECONDS: i64 = 5 * 60;
 const LOGOUT_TOKEN_CLOCK_SKEW_SECONDS: i64 = 60;
+const UNKNOWN_REFRESH_LIFETIME_SECONDS: i64 = 30 * 24 * 60 * 60;
 
 pub struct Oidc {
     pub app_url: Url,
@@ -100,7 +101,7 @@ struct Discovery {
 struct TokenResponse {
     access_token: String,
     refresh_token: Option<String>,
-    refresh_expires_in: i64,
+    refresh_expires_in: Option<i64>,
     id_token: Option<String>,
 }
 
@@ -350,9 +351,10 @@ impl Oidc {
         token: TokenResponse,
         previous_refresh_token: Option<&str>,
     ) -> Result<ProviderTokens> {
-        if token.refresh_expires_in <= 0 {
-            bail!("OIDC provider returned no refresh token lifetime");
-        }
+        let refresh_expires_in = token
+            .refresh_expires_in
+            .filter(|seconds| *seconds > 0)
+            .unwrap_or(UNKNOWN_REFRESH_LIFETIME_SECONDS);
         let refresh_token = token
             .refresh_token
             .or_else(|| previous_refresh_token.map(str::to_owned))
@@ -365,7 +367,7 @@ impl Oidc {
         Ok(ProviderTokens {
             access_token: token.access_token,
             refresh_token,
-            refresh_expires_at: Utc::now() + chrono::Duration::seconds(token.refresh_expires_in),
+            refresh_expires_at: Utc::now() + chrono::Duration::seconds(refresh_expires_in),
             access,
         })
     }
@@ -377,7 +379,10 @@ impl Oidc {
         require_exp: bool,
     ) -> std::result::Result<T, VerifyError> {
         let header = decode_header(token).map_err(VerifyError::invalid)?;
-        if header.alg != Algorithm::RS256 {
+        if matches!(
+            header.alg,
+            Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512
+        ) {
             return Err(VerifyError::invalid(anyhow!(
                 "OIDC token uses an unsupported signing algorithm"
             )));
@@ -391,8 +396,8 @@ impl Oidc {
             .await
             .map_err(VerifyError::unavailable)?
             .ok_or_else(|| VerifyError::unavailable(anyhow!("OIDC signing key is not cached")))?;
-        let key = DecodingKey::from_rsa_components(&key.n, &key.e).map_err(VerifyError::invalid)?;
-        let mut validation = Validation::new(Algorithm::RS256);
+        let key = DecodingKey::from_jwk(&key).map_err(VerifyError::invalid)?;
+        let mut validation = Validation::new(header.alg);
         validation.set_issuer(&[&self.issuer]);
         validation.validate_aud = false;
         if !require_exp {

@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
+use jsonwebtoken::jwk::Jwk;
 use rand::{Rng as _, thread_rng};
 use reqwest::{
     Client, StatusCode,
@@ -11,6 +12,7 @@ use tokio::sync::{Mutex, RwLock};
 use url::Url;
 
 const MAX_AGE: Duration = Duration::from_hours(1);
+const UNKNOWN_KEY_REFETCH_AFTER: Duration = Duration::from_mins(1);
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(3);
 const RETRY_DEADLINE: Duration = Duration::from_secs(8);
 const RETRY_DELAYS: [Duration; 2] = [Duration::from_millis(250), Duration::from_secs(2)];
@@ -25,28 +27,21 @@ pub struct Jwks {
 }
 
 struct State {
-    keys: Vec<Key>,
+    keys: Vec<Jwk>,
     validated_at: Instant,
     etag: Option<HeaderValue>,
     last_modified: Option<HeaderValue>,
     retry_after: Option<Instant>,
 }
 
-#[derive(Clone, Deserialize)]
-pub struct Key {
-    pub kid: String,
-    pub n: String,
-    pub e: String,
-}
-
 #[derive(Deserialize)]
 struct Document {
-    keys: Vec<Key>,
+    keys: Vec<serde_json::Value>,
 }
 
 enum Fetch {
     Modified {
-        keys: Vec<Key>,
+        keys: Vec<Jwk>,
         etag: Option<HeaderValue>,
         last_modified: Option<HeaderValue>,
     },
@@ -97,11 +92,13 @@ impl Jwks {
     }
 
     #[tracing::instrument(name = "jwks::key", level = "debug", skip_all)]
-    pub async fn key(&self, kid: &str) -> Result<Option<Key>> {
+    pub async fn key(&self, kid: &str) -> Result<Option<Jwk>> {
         {
             let state = self.state.read().await;
-            if state.validated_at.elapsed() < MAX_AGE {
-                return Ok(find_key(&state.keys, kid));
+            let age = state.validated_at.elapsed();
+            let key = find_key(&state.keys, kid);
+            if age < MAX_AGE && (key.is_some() || age < UNKNOWN_KEY_REFETCH_AFTER) {
+                return Ok(key);
             }
             if state
                 .retry_after
@@ -114,8 +111,10 @@ impl Jwks {
         let _refresh = self.refresh.lock().await;
         {
             let state = self.state.read().await;
-            if state.validated_at.elapsed() < MAX_AGE {
-                return Ok(find_key(&state.keys, kid));
+            let age = state.validated_at.elapsed();
+            let key = find_key(&state.keys, kid);
+            if age < MAX_AGE && (key.is_some() || age < UNKNOWN_KEY_REFETCH_AFTER) {
+                return Ok(key);
             }
             if state
                 .retry_after
@@ -197,8 +196,10 @@ impl Jwks {
     }
 }
 
-fn find_key(keys: &[Key], kid: &str) -> Option<Key> {
-    keys.iter().find(|key| key.kid == kid).cloned()
+fn find_key(keys: &[Jwk], kid: &str) -> Option<Jwk> {
+    keys.iter()
+        .find(|key| key.common.key_id.as_deref() == Some(kid))
+        .cloned()
 }
 
 fn jitter(max: Duration) -> Duration {
@@ -268,15 +269,20 @@ async fn fetch(
         error: error.into(),
         retryable: true,
     })?;
-    if document.keys.is_empty() {
+    let keys: Vec<Jwk> = document
+        .keys
+        .into_iter()
+        .filter_map(|key| serde_json::from_value(key).ok())
+        .collect();
+    if keys.is_empty() {
         return Err(FetchError {
-            error: anyhow!("JWKS endpoint returned no keys"),
+            error: anyhow!("JWKS endpoint returned no usable keys"),
             retryable: true,
         });
     }
 
     Ok(Fetch::Modified {
-        keys: document.keys,
+        keys,
         etag,
         last_modified,
     })
@@ -297,7 +303,7 @@ mod tests {
 
     use super::*;
 
-    const JWKS: &str = r#"{"keys":[{"kid":"one","n":"AQAB","e":"AQAB"}]}"#;
+    const JWKS: &str = r#"{"keys":[{"kty":"RSA","kid":"one","n":"AQAB","e":"AQAB"}]}"#;
     const LAST_CHANGED: &str = "Wed, 21 Oct 2015 07:28:00 GMT";
     const OK: u8 = 0;
     const NOT_MODIFIED: u8 = 1;
@@ -395,6 +401,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unknown_keys_refetch_after_a_minute() {
+        let server = server().await;
+        let jwks = Jwks::new(Client::new(), server.url.clone()).await.unwrap();
+        *server.state.body.lock().unwrap() =
+            r#"{"keys":[{"kty":"RSA","kid":"two","n":"AQAB","e":"AQAB"}]}"#.to_owned();
+        jwks.state.write().await.validated_at = Instant::now() - UNKNOWN_KEY_REFETCH_AFTER;
+
+        assert!(jwks.key("two").await.unwrap().is_some());
+        assert_eq!(server.state.requests.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
     async fn stale_keys_revalidate_with_http_validators() {
         let server = server().await;
         let jwks = Jwks::new(Client::new(), server.url.clone()).await.unwrap();
@@ -427,5 +445,21 @@ mod tests {
 
         assert!(Jwks::new(Client::new(), server.url.clone()).await.is_err());
         assert_eq!(server.state.requests.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn unknown_key_types_are_skipped() {
+        let server = server().await;
+        *server.state.body.lock().unwrap() = r#"{"keys":[
+            {"kty":"EC","kid":"sig","use":"sig","alg":"ES384","crv":"P-384","x":"AQAB","y":"AQAB"},
+            {"kty":"RSA","kid":"enc","use":"enc","alg":"RSA-OAEP","n":"AQAB","e":"AQAB"},
+            {"kty":"AKP","kid":"pq","alg":"ML-DSA-65","pub":"AQAB"}
+        ]}"#
+        .to_owned();
+        let jwks = Jwks::new(Client::new(), server.url.clone()).await.unwrap();
+
+        assert!(jwks.key("sig").await.unwrap().is_some());
+        assert!(jwks.key("enc").await.unwrap().is_some());
+        assert!(jwks.key("pq").await.unwrap().is_none());
     }
 }

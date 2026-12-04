@@ -6,7 +6,10 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::{RngCore, rngs::OsRng};
-use rsa::{RsaPrivateKey, RsaPublicKey, pkcs1v15::Pkcs1v15Sign, traits::PublicKeyParts};
+use ring::{
+    rand::SystemRandom,
+    signature::{ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -32,7 +35,7 @@ struct Provider {
     client_secret: String,
     access_lifetime: u64,
     refresh_delay: Duration,
-    key: RsaPrivateKey,
+    key: EcdsaKeyPair,
     codes: Mutex<HashMap<String, PendingCode>>,
     refresh_tokens: Mutex<HashMap<String, PendingRefresh>>,
     sessions: Mutex<HashMap<String, Identity>>,
@@ -91,6 +94,8 @@ struct RevokeForm {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let rng = SystemRandom::new();
+    let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P384_SHA384_FIXED_SIGNING, &rng)?;
     let provider = Provider {
         issuer: required("OIDC_ISSUER")?.trim_end_matches('/').to_owned(),
         app_url: required("APP_URL")?.trim_end_matches('/').to_owned(),
@@ -98,7 +103,7 @@ async fn main() -> anyhow::Result<()> {
         client_secret: required("OIDC_CLIENT_SECRET")?,
         access_lifetime: optional_number("IDP_ACCESS_TOKEN_LIFETIME", 300)?,
         refresh_delay: Duration::from_millis(optional_number("IDP_REFRESH_DELAY", 0)?),
-        key: RsaPrivateKey::new(&mut OsRng, 2048)?,
+        key: EcdsaKeyPair::from_pkcs8(&ECDSA_P384_SHA384_FIXED_SIGNING, pkcs8.as_ref(), &rng)?,
         codes: Mutex::new(HashMap::new()),
         refresh_tokens: Mutex::new(HashMap::new()),
         sessions: Mutex::new(HashMap::new()),
@@ -129,7 +134,7 @@ async fn discovery(cx: &Cx) -> Result<Json<Value>> {
         "jwks_uri": format!("{issuer}/jwks.json"),
         "response_types_supported": ["code"],
         "subject_types_supported": ["public"],
-        "id_token_signing_alg_values_supported": ["RS256"],
+        "id_token_signing_alg_values_supported": ["ES384"],
         "scopes_supported": ["openid", "email"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "token_endpoint_auth_methods_supported": ["client_secret_post"],
@@ -139,15 +144,16 @@ async fn discovery(cx: &Cx) -> Result<Json<Value>> {
 
 #[route(GET "/jwks.json")]
 async fn jwks(cx: &Cx) -> Result<Json<Value>> {
-    let key = RsaPublicKey::from(&provider(cx).key);
+    let (x, y) = provider(cx).key.public_key().as_ref()[1..].split_at(48);
     Ok(Json(json!({
         "keys": [{
-            "kty": "RSA",
+            "kty": "EC",
             "use": "sig",
-            "alg": "RS256",
+            "alg": "ES384",
             "kid": "dev",
-            "n": URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
-            "e": URL_SAFE_NO_PAD.encode(key.e().to_bytes_be())
+            "crv": "P-384",
+            "x": URL_SAFE_NO_PAD.encode(x),
+            "y": URL_SAFE_NO_PAD.encode(y)
         }]
     })))
 }
@@ -402,14 +408,15 @@ fn issue_tokens(
 
 fn sign(provider: &Provider, claims: Value, token_type: &str) -> Result<String> {
     let header = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&json!({
-        "alg": "RS256",
+        "alg": "ES384",
         "typ": token_type,
         "kid": "dev"
     }))?);
     let claims = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims)?);
     let signing_input = format!("{header}.{claims}");
-    let digest = Sha256::digest(signing_input.as_bytes());
-    let signature = provider.key.sign(Pkcs1v15Sign::new::<Sha256>(), &digest)?;
+    let signature = provider
+        .key
+        .sign(&SystemRandom::new(), signing_input.as_bytes())?;
     Ok(format!(
         "{signing_input}.{}",
         URL_SAFE_NO_PAD.encode(signature)
